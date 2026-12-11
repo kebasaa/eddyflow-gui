@@ -89,6 +89,8 @@ private:
     void resetFileLabels();
     void resetTimeEstimateLabels();
     void updateTimeEstimateLabels();
+    void updateStepLabels();
+    void showRunEnd();
     void setSplitProgress(const QString& tag, qint64 done, qint64 total);
 
     Defs::CurrRunStatus runMode_;
@@ -102,6 +104,7 @@ private:
     QLabel* fileListLabel_;
     QLabel* fileProgressLabel_;
     QLabel* timeEstimateLabels_;
+    QLabel* stepsLabel_;
     QLabel* pauseResumeLabel_;
     QPushButton* open_output_dir;
 
@@ -123,6 +126,8 @@ private:
     // the same estimate rather than starting one of its own.
     bool fccFollows_ = false;
     bool rpSucceeded_ = false;
+    // How the last engine process ended: "Finished" or "Stopped" after a run.
+    bool lastEngineSucceeded_ = false;
 
     SmartFluxBar* smartfluxBar_;
 

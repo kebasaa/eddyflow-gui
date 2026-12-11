@@ -252,10 +252,34 @@ void RunEta::resume(qint64 nowMs)
 
 qint64 RunEta::remainingMs(qint64 nowMs) const
 {
-    if (!started_ || stages_.isEmpty())
+    const auto passes = remainingByStage(nowMs);
+    if (passes.isEmpty())
         return -1;
+    qint64 total = 0;
+    for (const auto& p : passes)
+    {
+        if (p.ms < 0)
+            return -1;
+        total += p.ms;
+    }
+    return total;
+}
+
+QList<RunEta::PlannedStage> RunEta::plannedStages() const
+{
+    QList<PlannedStage> list;
+    for (const auto& s : stages_)
+        list.append({ s.key, s.begun, s.done });
+    return list;
+}
+
+QList<RunEta::StageEstimate> RunEta::remainingByStage(qint64 nowMs) const
+{
+    QList<StageEstimate> passes;
+    if (!started_ || stages_.isEmpty())
+        return passes;
     const qint64 t = clock(nowMs);
-    double total = 0.0;
+    const auto toMs = [](double ms) { return ms < 0.0 ? qint64(-1) : static_cast<qint64>(ms + 0.5); };
 
     const int cur = currentIndex();
     if (cur >= 0)
@@ -263,6 +287,7 @@ qint64 RunEta::remainingMs(qint64 nowMs) const
         const Stage& s = stages_.at(cur);
         const bool pd = s.round == QLatin1String("pd");
         double rem = -1.0;
+        Basis basis = Basis::Measured;
         if (s.fraction >= 1.0)
         {
             rem = 0.0;
@@ -295,9 +320,11 @@ qint64 RunEta::remainingMs(qint64 nowMs) const
                 if (s.key == QLatin1String("rp") && ownCount_ >= 2)
                     own = static_cast<double>(ownLastMs_ - ownFirstMs_)
                           / (ownCount_ - 1) / processes_;
+                bool unknown = false;
                 if (stored > 0.0)
                 {
                     rem = qMax(0.0, stored * s.size - (t - s.startMs));
+                    basis = Basis::LastRun;
                 }
                 else if (own > 0.0)
                 {
@@ -318,23 +345,28 @@ qint64 RunEta::remainingMs(qint64 nowMs) const
                 else
                 {
                     const double m = msPerUnit(s.key);
+                    basis = Basis::Guessed;
                     if (m <= 0.0)
-                        return -1;
-                    rem = qMax(0.0, m * s.size - (t - s.startMs));
+                        unknown = true;
+                    else
+                        rem = qMax(0.0, m * s.size - (t - s.startMs));
                 }
                 // The model has run out and the pass has not: it is slower
                 // than modelled - its workers took long to start, say. What
                 // it has done so far, however briefly timed, says better
                 // than a label standing still.
-                if (rem <= 0.0 && !pd)
+                if (!unknown && rem <= 0.0 && !pd)
                 {
                     const double early = measuredMsPerFraction(s, 0);
                     if (early > 0.0)
+                    {
                         rem = qMax(0.0, (1.0 - s.fraction) * early - (t - s.lastMs));
+                        basis = Basis::Measured;
+                    }
                 }
             }
         }
-        total += rem;
+        passes.append({ s.key, toMs(rem), basis, true });
     }
 
     for (const auto& s : stages_)
@@ -342,14 +374,11 @@ qint64 RunEta::remainingMs(qint64 nowMs) const
         if (s.begun)
             continue;
         const qint64 size = s.size > 0 ? s.size : periods_;
-        if (size <= 0)
-            return -1;
-        const double m = msPerUnit(s.key);
-        if (m <= 0.0)
-            return -1;
-        total += m * size;
+        const double m = size > 0 ? msPerUnit(s.key) : -1.0;
+        const Basis basis = storedMsPerUnit(s.key) > 0.0 ? Basis::LastRun : Basis::Guessed;
+        passes.append({ s.key, toMs(m > 0.0 ? m * size : -1.0), basis, false });
     }
-    return static_cast<qint64>(total + 0.5);
+    return passes;
 }
 
 QString RunEta::currentStageName() const

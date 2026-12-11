@@ -70,11 +70,36 @@ public:
     void pause(qint64 nowMs);
     void resume(qint64 nowMs);
 
-    // Milliseconds left, or -1 while there is nothing to tell it from.
+    // Where a pass's time left comes from: the pass under way timed now,
+    // this project's last run, or a ratio to the pass being timed - a guess
+    // until the pass itself has been timed once.
+    enum class Basis { Measured, LastRun, Guessed };
+    struct StageEstimate
+    {
+        QString key;
+        qint64 ms = -1;           // -1: nothing to tell it from yet
+        Basis basis = Basis::Guessed;
+        bool current = false;
+    };
+    // Every pass still to run, the one under way first.
+    QList<StageEstimate> remainingByStage(qint64 nowMs) const;
+
+    struct PlannedStage
+    {
+        QString key;
+        bool begun = false;
+        bool done = false;
+    };
+    // Every pass of the run in order, those done included.
+    QList<PlannedStage> plannedStages() const;
+
+    // Milliseconds left, the sum of remainingByStage(), or -1 while any pass
+    // has nothing to tell it from.
     qint64 remainingMs(qint64 nowMs) const;
     // What the run is doing now, for the label.
     QString currentStageName() const;
     bool running() const { return started_; }
+    bool paused() const { return pausedAt_ >= 0; }
 
     // "h:mm:ss" with as many hours as it takes - a QTime wraps at a day.
     static QString formatDuration(qint64 ms);

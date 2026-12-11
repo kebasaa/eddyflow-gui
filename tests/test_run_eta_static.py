@@ -78,11 +78,59 @@ class ThePageReadsTheEngine(unittest.TestCase):
         i = PAGE.index("void RunPage::updateTimeEstimateLabels()")
         body = PAGE[i:PAGE.index("\n}\n", i)]
         self.assertIn("RunEta::formatDuration(elapsed)", body)
-        self.assertIn("eta_.remainingMs(eta_clock_.elapsed())", body)
-        self.assertIn("eta_.currentStageName()", body)
+        self.assertIn("eta_.remainingMs(now)", body)
+        self.assertIn("eta_.remainingByStage(now)", body)
         # Ticks every second, so it counts down between progress lines.
         i = PAGE.index("void RunPage::updateElapsedTime()")
         self.assertIn("updateTimeEstimateLabels();", PAGE[i:PAGE.index("\n}\n", i)])
+
+    def test_the_time_left_is_said_to_be_the_whole_run_s(self):
+        # The pass's name after the time read as the time left of that pass.
+        i = PAGE.index("void RunPage::updateTimeEstimateLabels()")
+        body = PAGE[i:PAGE.index("\n}\n", i)]
+        self.assertIn('tr("Whole run: %1 left")', body)
+        self.assertNotIn("currentStageName()", body)
+        self.assertIn("updateStepLabels();", body)
+
+    def test_an_end_time_from_the_clock(self):
+        i = PAGE.index("void RunPage::updateTimeEstimateLabels()")
+        body = PAGE[i:PAGE.index("\n}\n", i)]
+        self.assertIn("formatEndTime(QDateTime::currentDateTime().addMSecs(left))", body)
+        self.assertIn("if (eta_.paused())", body)
+        i = PAGE.index("QString formatEndTime(const QDateTime& end)")
+        fmt = PAGE[i:PAGE.index("\n}\n", i)]
+        # To the minute, rebuilt every second; always with the date, as a
+        # long run takes several days.
+        self.assertIn("end.addSecs(30)", fmt)
+        self.assertIn("QTime(rounded.time().hour(), rounded.time().minute())", fmt)
+        self.assertIn('locale.toString(minute.date(), QStringLiteral("ddd d MMM yyyy"))', fmt)
+        self.assertNotIn("currentDate()", fmt)
+        self.assertIn("QLocale::system()", fmt)
+
+    def test_a_first_run_s_guess_is_said_to_be_rough(self):
+        i = PAGE.index("void RunPage::updateTimeEstimateLabels()")
+        body = PAGE[i:PAGE.index("\n}\n", i)]
+        self.assertIn("p.basis == RunEta::Basis::Guessed", body)
+        self.assertIn('tr("Whole run: about %1 left")', body)
+        self.assertIn('tr(" (rough until %1 has been timed)")', body)
+
+    def test_the_bar_and_the_step_line_name_the_pass(self):
+        i = PAGE.index("void RunPage::updateStepLabels()")
+        body = PAGE[i:PAGE.index("\n}\n", i)]
+        self.assertIn("eta_.plannedStages()", body)
+        self.assertIn('tr("Step %1 of %2: %3")', body)
+        self.assertIn('main_progress_bar->setFormat(tr("%1: %p%")', body)
+        i = PAGE.index("void RunPage::resetTimeEstimateLabels()")
+        self.assertIn('main_progress_bar->setFormat(QStringLiteral("%p%"));',
+                      PAGE[i:PAGE.index("\n}\n", i)])
+
+    def test_the_end_of_a_run_is_told(self):
+        i = PAGE.index("void RunPage::stopRun()")
+        body = PAGE[i:PAGE.index("\n}\n", i)]
+        self.assertIn("if (fccFollows_ && rpSucceeded_)", body)
+        self.assertIn("showRunEnd();", body)
+        i = PAGE.index("void RunPage::showRunEnd()")
+        self.assertIn('tr("Finished at %1 after %2")', PAGE[i:PAGE.index("\n}\n", i)])
 
     def test_fcc_after_rp_continues_the_same_estimate(self):
         i = PAGE.index("void RunPage::startRun(")
@@ -140,6 +188,14 @@ class TheEstimator(unittest.TestCase):
             self.assertIn('QStringLiteral("%s")' % key, ETA)
         # The detection round of a split production pass is part of it.
         self.assertIn('(tag == QLatin1String("pd")) ? QStringLiteral("rp") : tag', ETA)
+
+    def test_the_total_is_the_sum_of_the_passes(self):
+        i = ETA.index("qint64 RunEta::remainingMs(qint64 nowMs) const")
+        body = ETA[i:ETA.index("\n}\n", i)]
+        self.assertIn("remainingByStage(nowMs)", body)
+        self.assertIn("if (p.ms < 0)\n            return -1;", body)
+        for basis in ("Measured", "LastRun", "Guessed"):
+            self.assertIn("Basis::%s" % basis, ETA)
 
     def test_it_times_the_pass_over_a_window(self):
         self.assertIn("constexpr qint64 WindowMs = 10 * 60 * 1000;", ETA)

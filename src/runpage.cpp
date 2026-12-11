@@ -24,11 +24,13 @@
 
 #include "runpage.h"
 
+#include <QDateTime>
 #include <QDebug>
 #include <QDesktopServices>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QGridLayout>
+#include <QLocale>
 #include <QProgressBar>
 #include <QRegularExpression>
 #include <QPushButton>
@@ -81,9 +83,13 @@ RunPage::RunPage(QWidget *parent, EcProject *ecProject, ConfigState* config)
     fileProgressLabel_->setObjectName(QStringLiteral("fileLabel"));
 
     timeEstimateLabels_ = new QLabel;
-    timeEstimateLabels_->setText(QStringLiteral("Total elapsed time: 00:00:00 - Estimated time "
-                                                "to completion: --:--:--"));
+    timeEstimateLabels_->setText(tr("Elapsed 00:00:00 - Whole run: estimating..."));
     timeEstimateLabels_->setObjectName(QStringLiteral("fileLabel"));
+
+    // Which pass the bar below measures, and which are still to come: the
+    // bar starts again with each pass, the time left is the whole run's.
+    stepsLabel_ = new QLabel;
+    stepsLabel_->setObjectName(QStringLiteral("fileLabel"));
 
     pauseResumeLabel_ = new QLabel;
     pauseResumeLabel_->setObjectName(QStringLiteral("fileLabel"));
@@ -131,17 +137,18 @@ RunPage::RunPage(QWidget *parent, EcProject *ecProject, ConfigState* config)
     progressLayout->addWidget(progressWidget_, 1, 0, 1, 1, Qt::AlignCenter);
     progressLayout->addWidget(progressLabel_, 1, 1);
     progressLayout->addWidget(timeEstimateLabels_, 2, 1);
-    progressLayout->addWidget(main_progress_bar, 3, 1, 1, -1);
-    progressLayout->addWidget(avgPeriodLabel_, 4, 1);
-    progressLayout->addWidget(mini_progress_bar_, 5, 1, 1, 2);
-    progressLayout->addWidget(fileListLabel_, 6, 1, Qt::AlignTop);
-    progressLayout->addWidget(fileProgressLabel_, 7, 1, Qt::AlignTop);
-    progressLayout->addWidget(errorEdit_, 8, 1, 1, 2);
-    progressLayout->addWidget(pauseResumeLabel_, 9, 1);
-    progressLayout->addWidget(clearErrorEditButton, 9, 2, Qt::AlignRight);
-    progressLayout->addWidget(open_output_dir, 10, 1);
+    progressLayout->addWidget(stepsLabel_, 3, 1);
+    progressLayout->addWidget(main_progress_bar, 4, 1, 1, -1);
+    progressLayout->addWidget(avgPeriodLabel_, 5, 1);
+    progressLayout->addWidget(mini_progress_bar_, 6, 1, 1, 2);
+    progressLayout->addWidget(fileListLabel_, 7, 1, Qt::AlignTop);
+    progressLayout->addWidget(fileProgressLabel_, 8, 1, Qt::AlignTop);
+    progressLayout->addWidget(errorEdit_, 9, 1, 1, 2);
+    progressLayout->addWidget(pauseResumeLabel_, 10, 1);
+    progressLayout->addWidget(clearErrorEditButton, 10, 2, Qt::AlignRight);
+    progressLayout->addWidget(open_output_dir, 11, 1);
     progressLayout->setColumnStretch(2, 2);
-    progressLayout->setRowStretch(8, 2);
+    progressLayout->setRowStretch(9, 2);
     progressLayout->setRowStretch(12, 2);
     progressLayout->setRowMinimumHeight(0, 42);   // = runModeIcon_.width()
     progressLayout->setColumnMinimumWidth(0, 42); // > runModeIcon_.height()
@@ -391,6 +398,7 @@ bool RunPage::pauseRun(Defs::CurrRunStatus mode)
         progressWidget_->stopAnimation();
         total_elapsed_update_timer_->stop();
         eta_.pause(eta_clock_.elapsed());
+        updateTimeEstimateLabels();
         QTimer::singleShot(1000, this, &RunPage::pauseLabel);
         return true;
     }
@@ -451,6 +459,7 @@ bool RunPage::resumeRun(Defs::CurrRunStatus mode)
         progressWidget_->startAnimation();
         total_elapsed_update_timer_->start();
         eta_.resume(eta_clock_.elapsed());
+        updateTimeEstimateLabels();
         QTimer::singleShot(1000, this, &RunPage::resumeLabel);
         return true;
     }
@@ -467,6 +476,11 @@ void RunPage::stopRun()
     resetBuffer();
     resetProgressHard();
     total_elapsed_update_timer_->stop();
+    //> RP has ended and FCC is to follow: the estimate of what is left stays.
+    if (fccFollows_ && rpSucceeded_)
+        updateTimeEstimateLabels();
+    else if (eta_.running())
+        showRunEnd();
 }
 
 // An engine process has ended. RP does not say "executed gracefully" when FCC
@@ -476,6 +490,7 @@ void RunPage::engineExited(bool success)
 {
     if (success)
         eta_.engineFinished(eta_clock_.elapsed());
+    lastEngineSucceeded_ = success;
     rpSucceeded_ = success && fccFollows_;
     if (!success)
         fccFollows_ = false;
@@ -535,10 +550,12 @@ void RunPage::resetFileLabels()
     fileProgressLabel_->clear();
 }
 
+// The time line is left as it is, to be read after the run; the step line
+// and the pass's name on the bar go with the bar.
 void RunPage::resetTimeEstimateLabels()
 {
-    // commented for debug only
-//    timeEstimateLabels_->clear();
+    stepsLabel_->clear();
+    main_progress_bar->setFormat(QStringLiteral("%p%"));
 }
 
 void RunPage::resetLabels()
@@ -1594,19 +1611,161 @@ void RunPage::updateElapsedTime()
     updateTimeEstimateLabels();
 }
 
-// Elapsed time, and the time left until the whole run is done - counting
-// down between the engine's progress lines - with the pass under way.
+namespace {
+
+QString capitalised(const QString& s)
+{
+    return s.isEmpty() ? s : s.left(1).toUpper() + s.mid(1);
+}
+
+// The day and clock time a run should end, to the minute - the label is
+// rebuilt every second. Always with the day: a long run takes several.
+QString formatEndTime(const QDateTime& end)
+{
+    const QDateTime rounded = end.addSecs(30);
+    const QDateTime minute(rounded.date(),
+                           QTime(rounded.time().hour(), rounded.time().minute()));
+    const QLocale locale = QLocale::system();
+    return locale.toString(minute.date(), QStringLiteral("ddd d MMM yyyy")) + QLatin1Char(' ')
+           + locale.toString(minute.time(), QLocale::ShortFormat);
+}
+
+// "a", "a and b", "a, b and c".
+QString joinedWithAnd(const QStringList& items)
+{
+    if (items.size() < 2)
+        return items.value(0);
+    return QObject::tr("%1 and %2").arg(items.mid(0, items.size() - 1).join(QStringLiteral(", ")),
+                                        items.last());
+}
+
+bool everyPassDone(const QList<RunEta::PlannedStage>& stages)
+{
+    if (stages.isEmpty())
+        return false;
+    for (const auto& s : stages)
+    {
+        if (!s.done)
+            return false;
+    }
+    return true;
+}
+
+} // namespace
+
+// Elapsed time, the time left until the whole run is done - counting down
+// between the engine's progress lines - and the clock time that makes. Each
+// pass's share, and where it comes from, is in the tooltip.
 void RunPage::updateTimeEstimateLabels()
 {
     const qint64 elapsed = overall_progress_timer_.isValid()
                            ? overall_progress_timer_.elapsed() : 0;
-    const qint64 left = eta_.remainingMs(eta_clock_.elapsed());
-    QString text = tr("Total elapsed time: %1 - Estimated time to completion: %2")
-                       .arg(RunEta::formatDuration(elapsed), RunEta::formatDuration(left));
-    const QString stage = eta_.currentStageName();
-    if (!stage.isEmpty())
-        text += QStringLiteral(" (%1)").arg(stage);
-    timeEstimateLabels_->setText(text);
+    const qint64 now = eta_clock_.elapsed();
+    const auto passes = eta_.remainingByStage(now);
+    const qint64 left = eta_.remainingMs(now);
+
+    // A pass predicted from a ratio to another, not timed itself, on this
+    // project's first run: the figure moves once it is.
+    QString roughUntil;
+    for (const auto& p : passes)
+    {
+        if (p.basis == RunEta::Basis::Guessed)
+        {
+            roughUntil = RunEta::stageName(p.key);
+            break;
+        }
+    }
+
+    QString whole;
+    if (passes.isEmpty() && everyPassDone(eta_.plannedStages()))
+    {
+        whole = tr("Whole run: done");
+    }
+    else if (left < 0)
+    {
+        whole = tr("Whole run: estimating...");
+    }
+    else
+    {
+        const QString duration = RunEta::formatDuration(left);
+        whole = roughUntil.isEmpty() ? tr("Whole run: %1 left").arg(duration)
+                                     : tr("Whole run: about %1 left").arg(duration);
+        //> Paused, the end moves on with the clock; it is told again on resume.
+        if (eta_.paused())
+            whole += tr(" - paused");
+        else
+            whole += tr(" - Expected end %1")
+                         .arg(formatEndTime(QDateTime::currentDateTime().addMSecs(left)));
+        if (!roughUntil.isEmpty())
+            whole += tr(" (rough until %1 has been timed)").arg(roughUntil);
+    }
+    timeEstimateLabels_->setText(tr("Elapsed %1 - %2")
+                                     .arg(RunEta::formatDuration(elapsed), whole));
+
+    QStringList rows;
+    for (const auto& p : passes)
+    {
+        QString basis;
+        switch (p.basis)
+        {
+            case RunEta::Basis::Measured: basis = tr("timed now"); break;
+            case RunEta::Basis::LastRun:  basis = tr("from this project's last run"); break;
+            case RunEta::Basis::Guessed:  basis = tr("estimated from the pass timed so far"); break;
+        }
+        rows << tr("%1: %2 (%3)")
+                    .arg(capitalised(RunEta::stageName(p.key)),
+                         p.ms < 0 ? tr("not known yet") : RunEta::formatDuration(p.ms),
+                         basis);
+    }
+    timeEstimateLabels_->setToolTip(rows.isEmpty()
+        ? QString()
+        : tr("Time left for each pass still to run:") + QLatin1Char('\n') + rows.join(QLatin1Char('\n')));
+
+    updateStepLabels();
+}
+
+// "Step 2 of 4: planar fit, then raw data processing and flux computation",
+// and the pass's name on the bar, which starts again with each pass.
+void RunPage::updateStepLabels()
+{
+    const auto stages = eta_.plannedStages();
+    int cur = -1;
+    for (int i = 0; i < stages.size(); ++i)
+    {
+        if (stages.at(i).begun && !stages.at(i).done)
+        {
+            cur = i;
+            break;
+        }
+    }
+    if (cur < 0)
+    {
+        stepsLabel_->clear();
+        main_progress_bar->setFormat(QStringLiteral("%p%"));
+        return;
+    }
+
+    const QString stage = RunEta::stageName(stages.at(cur).key);
+    QStringList next;
+    for (int i = cur + 1; i < stages.size(); ++i)
+        next << RunEta::stageName(stages.at(i).key);
+    QString text = tr("Step %1 of %2: %3").arg(cur + 1).arg(stages.size()).arg(stage);
+    if (!next.isEmpty())
+        text += tr(", then %1").arg(joinedWithAnd(next));
+    stepsLabel_->setText(text);
+    main_progress_bar->setFormat(tr("%1: %p%").arg(capitalised(stage)));
+}
+
+// The run is over: when it ended and what it took, in place of the estimate.
+void RunPage::showRunEnd()
+{
+    const qint64 elapsed = overall_progress_timer_.isValid()
+                           ? overall_progress_timer_.elapsed() : 0;
+    const QString at = formatEndTime(QDateTime::currentDateTime().addSecs(-30));
+    timeEstimateLabels_->setText(lastEngineSucceeded_
+        ? tr("Finished at %1 after %2").arg(at, RunEta::formatDuration(elapsed))
+        : tr("Stopped at %1 after %2").arg(at, RunEta::formatDuration(elapsed)));
+    timeEstimateLabels_->setToolTip(QString());
 }
 
 // The bar of a split pass, from the share of the pass done across every

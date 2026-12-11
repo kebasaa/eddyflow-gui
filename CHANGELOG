@@ -10,6 +10,20 @@ Unreleased
 	          remain, and names the tests that can flag a period (spike
 	          count/removal, drop-outs, skewness & kurtosis,
 	          discontinuities).
+	- Change: The Run page says the time left is the whole run's and when the
+	          run should end, date included, as long runs take days:
+	          "Elapsed 0:12:34 - Whole run: 1:23:45 left - Expected end Sat 21
+	          Nov 2026 14:32". The pass
+	          under way no longer follows the time in brackets, where it read
+	          as the time left of that pass. A new line below says which step
+	          of how many is running and what follows ("Step 1 of 4: time-lag
+	          optimization, then planar fit, raw data processing and flux
+	          computation"), and the bar, which starts again with each pass,
+	          names it. On a project's first run, while a pass is predicted
+	          only from its ratio to another, the time reads "about" and says
+	          until when it is rough. The tooltip lists each pass's time left
+	          and where it comes from. At the end the line says when the run
+	          finished or stopped, and after how long.
 	- New: A Flatpak of EddyFlow (GUI and engine) for Linux. The workflow
 	       .github/workflows/linux-flatpak.yml builds it on every release
 	       from packaging/flatpak/io.github.kebasaa.EddyFlow.yml (KDE 6.11
