@@ -1,9 +1,9 @@
+![EddyFlow: open-source eddy covariance flux processing](img/banner/banner.jpg)
+
 ![C++](https://img.shields.io/badge/c++-%2300599C.svg?style=for-the-badge&logo=c%2B%2B&logoColor=white)
 ![Qt](https://img.shields.io/badge/Qt-%23217346.svg?style=for-the-badge&logo=Qt&logoColor=white)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![DOI](https://zenodo.org/badge/1274359692.svg)](https://doi.org/10.5281/zenodo.24011261)
-
-![EddyFlow](img/logo/app-logo.svg)
 
 # Welcome to EddyFlow
 
